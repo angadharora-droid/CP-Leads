@@ -1,5 +1,6 @@
 import crypto from 'crypto';
 import bcrypt from 'bcryptjs';
+import mongoose from 'mongoose';
 
 import env from '../config/env.js';
 import { AppError } from '../utils/apiResponse.js';
@@ -13,6 +14,7 @@ import { writeAudit } from '../utils/audit.js';
 import { passwordPolicyError } from '../utils/passwordPolicy.js';
 import { phoneKey } from '../utils/phone.js';
 import { encryptSecret } from '../utils/mailCrypto.js';
+import { verifySsoToken } from '../utils/ssoClient.js';
 import { verifyMailAccount } from './email.service.js';
 import User from '../models/User.js';
 import RefreshToken from '../models/RefreshToken.js';
@@ -77,6 +79,37 @@ async function findUserForLogin(identifier) {
 }
 
 /**
+ * Open a session for an already-authenticated user: stamp lastLoginAt, mint an
+ * access token + a fresh refresh-token family and audit the login. Shared by
+ * password login and central sign-on so both issue identical sessions.
+ * Returns { user, accessToken, refreshToken } where refreshToken is the RAW value.
+ */
+async function startSession({ user, req, meta }) {
+  user.lastLoginAt = new Date();
+  await user.save();
+
+  const family = crypto.randomUUID();
+  const { token: refreshToken } = await createRefreshTokenRecord({
+    user,
+    family,
+    req,
+  });
+  const accessToken = issueAccessToken(user);
+
+  await writeAudit({
+    req,
+    actor: user,
+    action: 'login_success',
+    entityType: 'User',
+    entityId: user._id,
+    summary: `${user.email} logged in`,
+    meta,
+  });
+
+  return { user, accessToken, refreshToken };
+}
+
+/**
  * Authenticate a user with identifier (email, or phone for admins) + password.
  * On success: update lastLoginAt, mint access token + a fresh refresh-token family.
  * Returns { user, accessToken, refreshToken } where refreshToken is the RAW value
@@ -113,27 +146,29 @@ export async function login({ identifier, password, req }) {
     throw new AppError('Invalid credentials', 401, 'INVALID_CREDENTIALS');
   }
 
-  user.lastLoginAt = new Date();
-  await user.save();
+  return startSession({ user, req });
+}
 
-  const family = crypto.randomUUID();
-  const { token: refreshToken } = await createRefreshTokenRecord({
-    user,
-    family,
-    req,
-  });
-  const accessToken = issueAccessToken(user);
+/**
+ * Central sign-on: exchange a portal hand-off token for a session. The auth
+ * service confirms the token and tells us which local user (Mongo _id) it
+ * belongs to; the session issued is identical to a password login's.
+ * Always fails (401) unless AUTH_SERVICE_URL is configured.
+ */
+export async function ssoLogin({ token, req }) {
+  const verified = await verifySsoToken(token);
+  if (!verified) {
+    throw new AppError('SSO sign-in failed', 401, 'SSO_FAILED');
+  }
 
-  await writeAudit({
-    req,
-    actor: user,
-    action: 'login_success',
-    entityType: 'User',
-    entityId: user._id,
-    summary: `${user.email} logged in`,
-  });
+  const user = mongoose.isValidObjectId(verified.localUserId)
+    ? await User.findById(verified.localUserId)
+    : null;
+  if (!user || !user.isActive) {
+    throw new AppError('No account linked', 404, 'NO_ACCOUNT_LINKED');
+  }
 
-  return { user, accessToken, refreshToken };
+  return startSession({ user, req, meta: { method: 'sso' } });
 }
 
 /**
@@ -372,6 +407,7 @@ export async function removeEmailSender({ user, req }) {
 
 export default {
   login,
+  ssoLogin,
   refresh,
   logout,
   changePassword,

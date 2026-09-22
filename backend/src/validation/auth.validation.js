@@ -37,6 +37,14 @@ export const loginSchema = z.object({
     .min(1, 'Password is required'),
 });
 
+/** Central sign-on hand-off token issued by the portal's auth service. */
+export const ssoSchema = z.object({
+  token: z
+    .string({ required_error: 'SSO token is required' })
+    .min(1, 'SSO token is required')
+    .max(4096, 'SSO token is too long'),
+});
+
 export const changePasswordSchema = z
   .object({
     currentPassword: z
@@ -75,4 +83,4 @@ export const emailSenderSchema = z.object({
   secure: z.boolean().default(true),
 });
 
-export default { loginSchema, changePasswordSchema, emailSenderSchema };
+export default { loginSchema, ssoSchema, changePasswordSchema, emailSenderSchema };

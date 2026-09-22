@@ -12,6 +12,7 @@ import api, {
   performRefresh,
   registerAuthFailureHandler,
 } from '@/lib/api';
+import { resolveSsoToken, ssoLogout } from '@/lib/sso';
 
 const AuthContext = createContext(null);
 
@@ -44,22 +45,50 @@ let bootstrapPromise = null;
 function bootstrapAuth() {
   if (!bootstrapPromise) {
     bootstrapPromise = (async () => {
-      // A stored refresh token or the cookie hint means a session may exist.
-      if (!hasSessionHint() && !getStoredRefreshToken()) return null;
-      try {
-        await performRefresh();
-        const meRes = await api.get('/auth/me');
-        return meRes?.data?.data?.user ?? null;
-      } catch {
-        // No valid session (never logged in, or token expired) — stay logged out.
-        setAccessToken(null);
-        setStoredRefreshToken(null);
-        setSessionHint(false);
-        return null;
-      }
+      const restoredUser = await restoreLocalSession();
+      if (restoredUser) return restoredUser;
+      // No local session: accept the portal's sign-on if the visitor has one
+      // (no-op unless VITE_AUTH_URL is set), otherwise stay logged out.
+      return signInViaSso();
     })();
   }
   return bootstrapPromise;
+}
+
+// Silent restore of an existing local session. Resolves to the user (or null).
+async function restoreLocalSession() {
+  // A stored refresh token or the cookie hint means a session may exist.
+  if (!hasSessionHint() && !getStoredRefreshToken()) return null;
+  try {
+    await performRefresh();
+    const meRes = await api.get('/auth/me');
+    return meRes?.data?.data?.user ?? null;
+  } catch {
+    // No valid session (never logged in, or token expired) — stay logged out.
+    setAccessToken(null);
+    setStoredRefreshToken(null);
+    setSessionHint(false);
+    return null;
+  }
+}
+
+// Central sign-on: exchange the portal cookie for a hand-off token, then for a
+// normal session via /auth/sso. Stores the result exactly as `login` does.
+// Resolves to the user, or null on any miss (SSO off, not signed in, not linked).
+async function signInViaSso() {
+  const token = await resolveSsoToken();
+  if (!token) return null;
+  try {
+    const res = await api.post('/auth/sso', { token });
+    const { accessToken, refreshToken, user } = res?.data?.data ?? {};
+    if (!user) return null;
+    setAccessToken(accessToken ?? null);
+    setStoredRefreshToken(refreshToken ?? null);
+    setSessionHint(true);
+    return user;
+  } catch {
+    return null;
+  }
 }
 
 export function AuthProvider({ children }) {
@@ -112,6 +141,9 @@ export function AuthProvider({ children }) {
   }, []);
 
   const logout = useCallback(async () => {
+    // Also end the portal session, otherwise the next page load would sign
+    // straight back in through SSO. No-op unless VITE_AUTH_URL is set.
+    ssoLogout();
     try {
       // Send the stored token too so the server can revoke the session even
       // when the httpOnly cookie was blocked (cross-origin browsers).

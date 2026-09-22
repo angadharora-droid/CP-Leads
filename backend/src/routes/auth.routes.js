@@ -5,6 +5,7 @@ import { validate } from '../middleware/validate.js';
 import { authLimiter } from '../middleware/rateLimit.js';
 import {
   loginSchema,
+  ssoSchema,
   changePasswordSchema,
   emailSenderSchema,
 } from '../validation/auth.validation.js';
@@ -14,6 +15,9 @@ const router = Router();
 
 // PUBLIC
 router.post('/login', authLimiter, validate(loginSchema), authController.login);
+// Central sign-on hand-off (portal cookie -> token -> local session). Issues
+// the same tokens and cookie as /login; inert unless AUTH_SERVICE_URL is set.
+router.post('/sso', authLimiter, validate(ssoSchema), authController.sso);
 router.post('/refresh', authLimiter, authController.refresh);
 
 // AUTH-OPTIONAL: logout works whether or not the access token is still valid;

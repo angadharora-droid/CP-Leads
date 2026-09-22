@@ -16,6 +16,7 @@ import followUpRoutes from './routes/followup.routes.js';
 import reportRoutes from './routes/report.routes.js';
 import dashboardRoutes from './routes/dashboard.routes.js';
 import auditRoutes from './routes/audit.routes.js';
+import ssoRoutes from './routes/sso.routes.js';
 
 const app = express();
 
@@ -46,6 +47,7 @@ app.use('/api/follow-ups', followUpRoutes);
 app.use('/api/reports', reportRoutes);
 app.use('/api/dashboard', dashboardRoutes);
 app.use('/api/audit', auditRoutes);
+app.use('/api/sso', ssoRoutes);
 
 app.use(notFound);
 app.use(errorHandler);

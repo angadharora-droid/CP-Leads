@@ -75,7 +75,11 @@ api.interceptors.request.use((config) => {
 });
 
 function isAuthEndpoint(url = '') {
-  return url.includes('/auth/login') || url.includes('/auth/refresh');
+  return (
+    url.includes('/auth/login') ||
+    url.includes('/auth/sso') ||
+    url.includes('/auth/refresh')
+  );
 }
 
 // A single in-flight refresh promise so concurrent 401s share one refresh call.

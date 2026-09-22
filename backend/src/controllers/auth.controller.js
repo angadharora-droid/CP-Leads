@@ -44,6 +44,18 @@ export const login = asyncHandler(async (req, res) => {
   return sendOk(res, { user, accessToken, refreshToken });
 });
 
+// Central sign-on hand-off. Same cookie and response shape as `login`.
+export const sso = asyncHandler(async (req, res) => {
+  const { token } = req.body;
+  const { user, accessToken, refreshToken } = await authService.ssoLogin({
+    token,
+    req,
+  });
+
+  setRefreshCookie(res, refreshToken);
+  return sendOk(res, { user, accessToken, refreshToken });
+});
+
 export const refresh = asyncHandler(async (req, res) => {
   const rawToken = readRefreshToken(req);
 
@@ -104,6 +116,7 @@ export const removeEmailSender = asyncHandler(async (req, res) => {
 
 export default {
   login,
+  sso,
   refresh,
   logout,
   changePassword,
