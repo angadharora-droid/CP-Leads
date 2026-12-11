@@ -15,6 +15,7 @@ import {
 
 import api, { getErrorMessage } from '@/lib/api';
 import { CREDENTIAL_HINTS, passwordIssueForRole } from '@/lib/passwordPolicy';
+import { LOGIN_ID_PATTERN, LOGIN_ID_MESSAGE } from '@/lib/loginId';
 import { useAuth } from '@/context/AuthContext';
 import { formatDateTime } from '@/lib/format';
 
@@ -72,6 +73,13 @@ const phoneSchema = z
     'Enter a valid phone number with at least 10 digits'
   );
 
+// Optional login ID; empty clears it. Same rule as lib/loginId.js / the server.
+const loginIdSchema = z
+  .string()
+  .trim()
+  .toLowerCase()
+  .refine((v) => v === '' || LOGIN_ID_PATTERN.test(v), LOGIN_ID_MESSAGE);
+
 const createUserSchema = z
   .object({
     name: z.string().trim().min(2, 'Name must be at least 2 characters').max(120, 'Name is too long'),
@@ -79,6 +87,7 @@ const createUserSchema = z
     password: z.string().min(1, 'PIN or password is required'),
     role: z.enum(['admin', 'sales_exec']),
     phone: phoneSchema,
+    loginId: loginIdSchema,
   })
   .superRefine((data, ctx) => {
     const message = passwordIssueForRole(data.password, data.role);
@@ -92,6 +101,7 @@ const editUserSchema = z.object({
   role: z.enum(['admin', 'sales_exec']),
   isActive: z.enum(['true', 'false']),
   phone: phoneSchema,
+  loginId: loginIdSchema,
 });
 
 // The target's role rides along as a hidden field so one static schema can
@@ -120,14 +130,14 @@ function CreateUserDialog({ open, onOpenChange, onCreated }) {
     formState: { errors, isSubmitting },
   } = useForm({
     resolver: zodResolver(createUserSchema),
-    defaultValues: { name: '', email: '', password: '', role: 'sales_exec', phone: '' },
+    defaultValues: { name: '', email: '', password: '', role: 'sales_exec', phone: '', loginId: '' },
   });
 
   const roleValue = watch('role');
 
   useEffect(() => {
     if (open) {
-      reset({ name: '', email: '', password: '', role: 'sales_exec', phone: '' });
+      reset({ name: '', email: '', password: '', role: 'sales_exec', phone: '', loginId: '' });
     }
   }, [open, reset]);
 
@@ -173,6 +183,22 @@ function CreateUserDialog({ open, onOpenChange, onCreated }) {
             />
             {errors.email ? (
               <p className="text-xs text-destructive">{errors.email.message}</p>
+            ) : null}
+          </div>
+
+          <div className="space-y-1.5">
+            <Label htmlFor="create-login-id">Login ID (optional)</Label>
+            <Input
+              id="create-login-id"
+              autoComplete="off"
+              placeholder="e.g. rakesh.k"
+              {...register('loginId')}
+            />
+            <p className="text-xs text-muted-foreground">
+              They can sign in with this instead of their email.
+            </p>
+            {errors.loginId ? (
+              <p className="text-xs text-destructive">{errors.loginId.message}</p>
             ) : null}
           </div>
 
@@ -263,7 +289,7 @@ function EditUserDialog({ open, onOpenChange, user, onSaved }) {
     formState: { errors, isSubmitting },
   } = useForm({
     resolver: zodResolver(editUserSchema),
-    defaultValues: { name: '', role: 'sales_exec', isActive: 'true', phone: '' },
+    defaultValues: { name: '', role: 'sales_exec', isActive: 'true', phone: '', loginId: '' },
   });
 
   const roleValue = watch('role');
@@ -276,6 +302,7 @@ function EditUserDialog({ open, onOpenChange, user, onSaved }) {
         role: user.role || 'sales_exec',
         isActive: user.isActive ? 'true' : 'false',
         phone: user.phone || '',
+        loginId: user.loginId || '',
       });
     }
   }, [open, user, reset]);
@@ -287,6 +314,7 @@ function EditUserDialog({ open, onOpenChange, user, onSaved }) {
       role: values.role,
       isActive: values.isActive === 'true',
       phone: values.phone, // '' clears the number on the server
+      loginId: values.loginId, // '' clears the login ID on the server
     };
     try {
       const res = await api.patch(`/users/${user._id}`, payload);
@@ -313,6 +341,22 @@ function EditUserDialog({ open, onOpenChange, user, onSaved }) {
             <Input id="edit-name" {...register('name')} />
             {errors.name ? (
               <p className="text-xs text-destructive">{errors.name.message}</p>
+            ) : null}
+          </div>
+
+          <div className="space-y-1.5">
+            <Label htmlFor="edit-login-id">Login ID (optional)</Label>
+            <Input
+              id="edit-login-id"
+              autoComplete="off"
+              placeholder="e.g. rakesh.k"
+              {...register('loginId')}
+            />
+            <p className="text-xs text-muted-foreground">
+              They can sign in with this instead of their email. Leave empty to remove it.
+            </p>
+            {errors.loginId ? (
+              <p className="text-xs text-destructive">{errors.loginId.message}</p>
             ) : null}
           </div>
 
@@ -548,7 +592,7 @@ export default function UsersPage() {
             <Input
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              placeholder="Search by name, email or phone"
+              placeholder="Search by name, email, phone or login ID"
               className="pl-9"
             />
           </div>
@@ -603,6 +647,7 @@ export default function UsersPage() {
             <TableHeader>
               <TableRow>
                 <TableHead>Name</TableHead>
+                <TableHead>Login ID</TableHead>
                 <TableHead>Email</TableHead>
                 <TableHead>Role</TableHead>
                 <TableHead>Status</TableHead>
@@ -624,6 +669,9 @@ export default function UsersPage() {
                           </Badge>
                         ) : null}
                       </span>
+                    </TableCell>
+                    <TableCell className="text-muted-foreground">
+                      {u.loginId || '—'}
                     </TableCell>
                     <TableCell className="text-muted-foreground">
                       <div>{u.email}</div>

@@ -125,7 +125,7 @@ export function AuthProvider({ children }) {
     };
   }, []);
 
-  // `identifier` is an email for any user, or a phone number for admins.
+  // `identifier` is an email or login ID for any user, or a phone number for admins.
   const login = useCallback(async (identifier, password) => {
     const res = await api.post('/auth/login', { identifier, password });
     const {

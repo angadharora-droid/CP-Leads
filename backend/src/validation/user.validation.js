@@ -2,6 +2,7 @@ import { z } from 'zod';
 
 import { passwordPolicyError } from '../utils/passwordPolicy.js';
 import { PHONE_SHAPE_PATTERN, digitsOnly } from '../utils/phone.js';
+import { LOGIN_ID_PATTERN, LOGIN_ID_MESSAGE } from '../utils/loginId.js';
 
 const ROLES = ['admin', 'sales_exec'];
 
@@ -40,6 +41,16 @@ const phoneSchema = z
   .transform((v) => (v === '' ? null : v))
   .optional();
 
+// Optional login ID set by an admin; empty string clears it. Trimmed and
+// lowercased before the format check, so "Rakesh.K" becomes "rakesh.k".
+const loginIdSchema = z
+  .string()
+  .trim()
+  .toLowerCase()
+  .refine((v) => v === '' || LOGIN_ID_PATTERN.test(v), LOGIN_ID_MESSAGE)
+  .transform((v) => (v === '' ? null : v))
+  .optional();
+
 export const listUsersQuerySchema = z.object({
   q: z.string().trim().optional(),
   role: z.enum(ROLES).optional(),
@@ -56,6 +67,7 @@ export const createUserSchema = z
     password: passwordShapeSchema,
     role: z.enum(ROLES).optional().default('sales_exec'),
     phone: phoneSchema,
+    loginId: loginIdSchema,
   })
   .superRefine((data, ctx) => {
     const message = passwordPolicyError(data.password, data.role);
@@ -70,6 +82,7 @@ export const updateUserSchema = z
     role: z.enum(ROLES).optional(),
     isActive: z.boolean().optional(),
     phone: phoneSchema,
+    loginId: loginIdSchema,
   })
   .refine((data) => Object.keys(data).length > 0, {
     message: 'At least one field must be provided',

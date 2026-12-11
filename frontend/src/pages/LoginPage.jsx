@@ -7,6 +7,7 @@ import { toast } from 'sonner';
 import { Building2, Eye, EyeOff, Loader2 } from 'lucide-react';
 
 import { getErrorMessage } from '@/lib/api';
+import { LOGIN_ID_PATTERN } from '@/lib/loginId';
 import { useAuth } from '@/context/AuthContext';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -27,7 +28,7 @@ const loginSchema = z.object({
   identifier: z
     .string()
     .trim()
-    .min(1, 'Email or phone number is required')
+    .min(1, 'Email, phone number or login ID is required')
     .superRefine((value, ctx) => {
       if (value.includes('@')) {
         if (!z.string().email().safeParse(value).success) {
@@ -37,12 +38,13 @@ const loginSchema = z.object({
           });
         }
       } else if (
-        !PHONE_SHAPE.test(value) ||
-        value.replace(/\D/g, '').length < 10
+        PHONE_SHAPE.test(value)
+          ? value.replace(/\D/g, '').length < 10
+          : !LOGIN_ID_PATTERN.test(value.toLowerCase())
       ) {
         ctx.addIssue({
           code: z.ZodIssueCode.custom,
-          message: 'Enter a valid email address or phone number',
+          message: 'Enter a valid email address, phone number or login ID',
         });
       }
     }),
@@ -130,12 +132,12 @@ export default function LoginPage() {
 
             <CardContent className="space-y-4">
               <div className="space-y-2">
-                <Label htmlFor="identifier">Email or phone number</Label>
+                <Label htmlFor="identifier">Email, phone number or login ID</Label>
                 <Input
                   id="identifier"
                   type="text"
                   autoComplete="username"
-                  placeholder="you@example.com or 98765 43210"
+                  placeholder="you@example.com, 98765 43210 or rakesh.k"
                   aria-invalid={!!errors.identifier}
                   disabled={isSubmitting}
                   {...register('identifier')}

@@ -12,7 +12,8 @@ import {
 } from '../utils/tokens.js';
 import { writeAudit } from '../utils/audit.js';
 import { passwordPolicyError } from '../utils/passwordPolicy.js';
-import { phoneKey } from '../utils/phone.js';
+import { PHONE_SHAPE_PATTERN, phoneKey } from '../utils/phone.js';
+import { normalizeLoginId } from '../utils/loginId.js';
 import { encryptSecret } from '../utils/mailCrypto.js';
 import { verifySsoToken } from '../utils/ssoClient.js';
 import { verifyMailAccount } from './email.service.js';
@@ -60,15 +61,30 @@ async function createRefreshTokenRecord({ user, family, req }) {
 }
 
 /**
+ * What kind of login identifier this is: 'email' (contains "@"), 'phone'
+ * (digits and phone formatting only) or 'loginId' (anything else; login IDs
+ * always start with a letter).
+ */
+function identifierKind(identifier) {
+  if (identifier.includes('@')) return 'email';
+  return PHONE_SHAPE_PATTERN.test(identifier) ? 'phone' : 'loginId';
+}
+
+/**
  * Resolve the account a login identifier refers to.
  *  - Contains "@": treated as an email; matches any user (existing behavior).
- *  - Otherwise: treated as a phone number and matched ONLY against admin
+ *  - Phone-shaped: treated as a phone number and matched ONLY against admin
  *    accounts, comparing the last 10 digits so formatting and country codes
- *    are tolerated. Other roles must sign in with their email.
+ *    are tolerated. Other roles must sign in with their email or login ID.
+ *  - Otherwise: a login ID set by an admin; matched lowercase on any user.
  */
 async function findUserForLogin(identifier) {
-  if (identifier.includes('@')) {
+  const kind = identifierKind(identifier);
+  if (kind === 'email') {
     return User.findOne({ email: identifier });
+  }
+  if (kind === 'loginId') {
+    return User.findOne({ loginId: normalizeLoginId(identifier) });
   }
 
   const key = phoneKey(identifier);
@@ -115,14 +131,14 @@ const MAX_FAILED_ATTEMPTS = 5;
 const LOCK_MINUTES = 5;
 
 /**
- * Authenticate a user with identifier (email, or phone for admins) + PIN or
- * password. On success: reset the wrong-try counter, update lastLoginAt, mint
- * access token + a fresh refresh-token family.
+ * Authenticate a user with identifier (email, login ID, or phone for admins) +
+ * PIN or password. On success: reset the wrong-try counter, update lastLoginAt,
+ * mint access token + a fresh refresh-token family.
  * Returns { user, accessToken, refreshToken } where refreshToken is the RAW value
  * the controller must place in the cph_rt cookie.
  */
 export async function login({ identifier, password, req }) {
-  const method = identifier.includes('@') ? 'email' : 'phone';
+  const method = identifierKind(identifier);
   const user = await findUserForLogin(identifier);
 
   if (!user || !user.isActive) {

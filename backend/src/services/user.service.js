@@ -5,6 +5,7 @@ import { AppError } from '../utils/apiResponse.js';
 import { writeAudit } from '../utils/audit.js';
 import { passwordPolicyError } from '../utils/passwordPolicy.js';
 import { phoneKey } from '../utils/phone.js';
+import { LOGIN_ID_TAKEN_MESSAGE } from '../utils/loginId.js';
 
 /**
  * Hash a plaintext password using the configured bcrypt cost.
@@ -31,7 +32,7 @@ export async function listUsers({ q, role, isActive } = {}) {
 
   if (q && q.trim()) {
     const rx = new RegExp(q.trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i');
-    query.$or = [{ name: rx }, { email: rx }, { phone: rx }];
+    query.$or = [{ name: rx }, { email: rx }, { phone: rx }, { loginId: rx }];
   }
 
   return User.find(query).sort({ createdAt: -1 });
@@ -72,14 +73,40 @@ async function assertPhoneAvailable(phone, excludeId) {
 }
 
 /**
- * Create a new user. Enforces unique email (and phone, when provided) plus
- * the role-aware password policy for the account being created.
- * @param {object} input - { name, email, password, role, phone }
+ * Throw 409 if another user already holds this (lowercased) login ID.
+ */
+async function assertLoginIdAvailable(loginId, excludeId) {
+  const criteria = { loginId };
+  if (excludeId) criteria._id = { $ne: excludeId };
+
+  if (await User.findOne(criteria)) {
+    throw new AppError(LOGIN_ID_TAKEN_MESSAGE, 409, 'LOGIN_ID_TAKEN');
+  }
+}
+
+/**
+ * Two saves racing for the same login ID: the unique index refuses the second
+ * one; report it with the same plain message as the check above.
+ */
+function loginIdTakenError(err) {
+  if (
+    err?.code === 11000 &&
+    (err.keyPattern?.loginId || err.keyValue?.loginId || /loginId/.test(err.message || ''))
+  ) {
+    return new AppError(LOGIN_ID_TAKEN_MESSAGE, 409, 'LOGIN_ID_TAKEN');
+  }
+  return err;
+}
+
+/**
+ * Create a new user. Enforces unique email (and phone / login ID, when
+ * provided) plus the role-aware password policy for the account being created.
+ * @param {object} input - { name, email, password, role, phone, loginId }
  * @param {object} req - express request for audit context.
  * @returns {Promise<object>} created user document.
  */
 export async function createUser(input, req) {
-  const { name, email, password, role, phone } = input;
+  const { name, email, password, role, phone, loginId } = input;
 
   const policyMessage = passwordPolicyError(password, role || 'sales_exec');
   if (policyMessage) {
@@ -95,15 +122,26 @@ export async function createUser(input, req) {
     await assertPhoneAvailable(phone);
   }
 
+  if (loginId) {
+    await assertLoginIdAvailable(loginId);
+  }
+
   const passwordHash = await hashPassword(password);
 
-  const user = await User.create({
-    name,
-    email,
-    passwordHash,
-    role: role || 'sales_exec',
-    phone: phone || null,
-  });
+  let user;
+  try {
+    user = await User.create({
+      name,
+      email,
+      passwordHash,
+      role: role || 'sales_exec',
+      phone: phone || null,
+      // Left out entirely when there is none (never stored as '' or null).
+      ...(loginId ? { loginId } : {}),
+    });
+  } catch (err) {
+    throw loginIdTakenError(err);
+  }
 
   await writeAudit({
     req,
@@ -111,18 +149,23 @@ export async function createUser(input, req) {
     entityType: 'User',
     entityId: user._id,
     summary: `Created user ${user.email} (${user.role})`,
-    meta: { name: user.name, email: user.email, role: user.role },
+    meta: {
+      name: user.name,
+      email: user.email,
+      role: user.role,
+      ...(user.loginId ? { loginId: user.loginId } : {}),
+    },
   });
 
   return user;
 }
 
 /**
- * Update mutable user fields (name, role, isActive).
+ * Update mutable user fields (name, role, isActive, phone, loginId).
  * Re-activating users is allowed; deactivating via this path is guarded
  * against self and last-active-admin removal.
  * @param {string} id
- * @param {object} updates - { name?, role?, isActive? }
+ * @param {object} updates - { name?, role?, isActive?, phone?, loginId? }
  * @param {object} req
  * @returns {Promise<object>} updated user document.
  */
@@ -162,12 +205,27 @@ export async function updateUser(id, updates, req) {
     changes.phone = updates.phone;
   }
 
+  // loginId is null (clear) or a validated lowercase string; undefined means
+  // "unchanged".
+  if (updates.loginId !== undefined && updates.loginId !== (user.loginId || null)) {
+    if (updates.loginId) {
+      await assertLoginIdAvailable(updates.loginId, user._id);
+    }
+    changes.loginId = updates.loginId;
+  }
+
   if (Object.keys(changes).length === 0) {
     return user;
   }
 
   Object.assign(user, changes);
-  await user.save();
+  // A cleared login ID is removed from the record, never stored as null.
+  if (changes.loginId === null) user.loginId = undefined;
+  try {
+    await user.save();
+  } catch (err) {
+    throw loginIdTakenError(err);
+  }
 
   await writeAudit({
     req,

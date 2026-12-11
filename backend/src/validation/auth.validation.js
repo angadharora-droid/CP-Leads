@@ -1,17 +1,19 @@
 import { z } from 'zod';
 
 import { PHONE_SHAPE_PATTERN, digitsOnly } from '../utils/phone.js';
+import { LOGIN_ID_PATTERN } from '../utils/loginId.js';
 
 /**
- * Single login identifier: an email (contains "@") for any user, or a phone
- * number (admins only). Phone-shaped values must carry at least 10 digits so
- * the last-10-digits match in the auth service is meaningful.
+ * Single login identifier: an email (contains "@") for any user, a phone
+ * number (admins only), or a login ID set by an admin. Phone-shaped values
+ * must carry at least 10 digits so the last-10-digits match in the auth
+ * service is meaningful. Emails and login IDs are lowercased.
  */
 export const loginSchema = z.object({
   identifier: z
-    .string({ required_error: 'Email or phone number is required' })
+    .string({ required_error: 'Email, phone number or login ID is required' })
     .trim()
-    .min(1, 'Email or phone number is required')
+    .min(1, 'Email, phone number or login ID is required')
     .superRefine((value, ctx) => {
       if (value.includes('@')) {
         if (!z.string().email().safeParse(value).success) {
@@ -21,17 +23,17 @@ export const loginSchema = z.object({
           });
         }
       } else if (
-        !PHONE_SHAPE_PATTERN.test(value) ||
-        digitsOnly(value).length < 10 ||
-        digitsOnly(value).length > 15
+        PHONE_SHAPE_PATTERN.test(value)
+          ? digitsOnly(value).length < 10 || digitsOnly(value).length > 15
+          : !LOGIN_ID_PATTERN.test(value.toLowerCase())
       ) {
         ctx.addIssue({
           code: z.ZodIssueCode.custom,
-          message: 'Enter a valid email address or phone number',
+          message: 'Enter a valid email address, phone number or login ID',
         });
       }
     })
-    .transform((value) => (value.includes('@') ? value.toLowerCase() : value)),
+    .transform((value) => (PHONE_SHAPE_PATTERN.test(value) ? value : value.toLowerCase())),
   // A 6-digit PIN or a password; no length rule at sign-in.
   password: z
     .string({ required_error: 'PIN or password is required' })

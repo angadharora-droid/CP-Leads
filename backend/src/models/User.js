@@ -33,6 +33,10 @@ const userSchema = new Schema(
     // Optional contact number; lets admins sign in by phone (matched on the
     // last 10 digits, so stored formatting/country code doesn't matter).
     phone: { type: String, trim: true, default: null },
+    // Optional sign-in name set by an admin (e.g. "rakesh.k"). Stored
+    // lowercase and left unset (never '' or null) when the user has none, so
+    // the unique index below only covers accounts that have one.
+    loginId: { type: String, trim: true, lowercase: true },
     role: {
       type: String,
       enum: ['admin', 'sales_exec'],
@@ -48,6 +52,13 @@ const userSchema = new Schema(
     emailSender: { type: emailSenderSchema, default: undefined },
   },
   { timestamps: true }
+);
+
+// Unique only among accounts that have a login ID (works on MongoDB and
+// Amazon DocumentDB).
+userSchema.index(
+  { loginId: 1 },
+  { unique: true, partialFilterExpression: { loginId: { $gt: '' } } }
 );
 
 userSchema.methods.comparePassword = function comparePassword(plain) {
