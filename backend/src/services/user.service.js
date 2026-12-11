@@ -182,8 +182,9 @@ export async function updateUser(id, updates, req) {
 }
 
 /**
- * Reset (admin override) a user's password. The password must satisfy the
- * policy for the TARGET account's role (PINs are admin-only).
+ * Reset (admin override) a user's PIN or password. The value must satisfy the
+ * policy for the TARGET account's role (4-digit PINs are admin-only). Also
+ * lifts any wrong-try lockout.
  * @param {string} id
  * @param {string} newPassword
  * @param {object} req
@@ -198,6 +199,8 @@ export async function resetUserPassword(id, newPassword, req) {
   }
 
   user.passwordHash = await hashPassword(newPassword);
+  user.failedAttempts = 0;
+  user.lockedUntil = null;
   await user.save();
 
   await writeAudit({

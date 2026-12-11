@@ -11,11 +11,11 @@ const emailSchema = z
   .toLowerCase()
   .email('A valid email is required');
 
-// Shape-only check; the role-aware policy (8+ chars, or a 4/6-digit PIN for
-// admins) is applied where the target account's role is known.
+// Shape-only check; the policy (a 6-digit PIN or 8+ chars, plus a 4-digit PIN
+// for admins) is applied where the target account's role is known.
 const passwordShapeSchema = z
-  .string({ required_error: 'Password is required' })
-  .min(1, 'Password is required')
+  .string({ required_error: 'PIN or password is required' })
+  .min(1, 'PIN or password is required')
   .max(128, 'Password is too long');
 
 const nameSchema = z

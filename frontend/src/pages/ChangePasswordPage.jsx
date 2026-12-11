@@ -7,6 +7,7 @@ import { toast } from 'sonner';
 import { Eye, EyeOff, Loader2, KeyRound } from 'lucide-react';
 
 import { getErrorMessage } from '@/lib/api';
+import { CREDENTIAL_HINTS, isPin, passwordIssueForRole } from '@/lib/passwordPolicy';
 import { useAuth } from '@/context/AuthContext';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -19,44 +20,22 @@ import {
   CardContent,
   CardFooter,
 } from '@/components/ui/card';
-import {
-  Select,
-  SelectTrigger,
-  SelectValue,
-  SelectContent,
-  SelectItem,
-} from '@/components/ui/select';
 import { PageHeader } from '@/components/PageHeader';
 
-// Admins may pick a PIN instead of a text password; other roles are locked to
-// 'text'. The mode lives in the form values so a single static schema can
-// validate every variant (no resolver swapping on mode change).
-const MODES = {
-  text: { label: 'Text password' },
-  pin4: { label: '4-digit PIN', length: 4 },
-  pin6: { label: '6-digit PIN', length: 6 },
-};
-
+// One field takes either a PIN or a password: a 6-digit value is a PIN,
+// anything else is a password. The account's role rides along as a hidden
+// value so one static schema also covers the admin-only 4-digit PIN.
 const changePasswordSchema = z
   .object({
-    mode: z.enum(['text', 'pin4', 'pin6']),
-    currentPassword: z.string().min(1, 'Current password is required'),
-    newPassword: z.string().min(1, 'New password is required'),
-    confirm: z.string().min(1, 'Please confirm your new password'),
+    role: z.string(),
+    currentPassword: z.string().min(1, 'Current PIN or password is required'),
+    newPassword: z.string().min(1, 'New PIN or password is required'),
+    confirm: z.string().min(1, 'Please confirm your new PIN or password'),
   })
   .superRefine((data, ctx) => {
-    const issue = (message) =>
-      ctx.addIssue({
-        code: z.ZodIssueCode.custom,
-        path: ['newPassword'],
-        message,
-      });
-    if (data.mode === 'pin4' && !/^\d{4}$/.test(data.newPassword)) {
-      issue('PIN must be exactly 4 digits');
-    } else if (data.mode === 'pin6' && !/^\d{6}$/.test(data.newPassword)) {
-      issue('PIN must be exactly 6 digits');
-    } else if (data.mode === 'text' && data.newPassword.length < 8) {
-      issue('New password must be at least 8 characters');
+    const message = passwordIssueForRole(data.newPassword, data.role);
+    if (message) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['newPassword'], message });
     }
   })
   .refine((data) => data.newPassword === data.confirm, {
@@ -65,7 +44,7 @@ const changePasswordSchema = z
   })
   .refine((data) => data.newPassword !== data.currentPassword, {
     path: ['newPassword'],
-    message: 'New password must be different from the current one',
+    message: 'New PIN or password must be different from the current one',
   });
 
 function PasswordField({
@@ -75,7 +54,7 @@ function PasswordField({
   registration,
   error,
   disabled,
-  pinLength,
+  hint,
 }) {
   const [show, setShow] = useState(false);
   return (
@@ -86,10 +65,8 @@ function PasswordField({
           id={id}
           type={show ? 'text' : 'password'}
           autoComplete={autoComplete}
-          placeholder={pinLength ? '•'.repeat(pinLength) : '••••••••'}
-          inputMode={pinLength ? 'numeric' : undefined}
-          pattern={pinLength ? '[0-9]*' : undefined}
-          maxLength={pinLength || 128}
+          placeholder="••••••••"
+          maxLength={128}
           className="pr-10"
           aria-invalid={!!error}
           disabled={disabled}
@@ -109,6 +86,7 @@ function PasswordField({
           )}
         </button>
       </div>
+      {hint ? <p className="text-xs text-muted-foreground">{hint}</p> : null}
       {error ? <p className="text-sm text-destructive">{error.message}</p> : null}
     </div>
   );
@@ -117,47 +95,34 @@ function PasswordField({
 export default function ChangePasswordPage() {
   const { user, changePassword } = useAuth();
   const navigate = useNavigate();
-  const isAdmin = user?.role === 'admin';
+  const role = user?.role || 'sales_exec';
 
   const {
     register,
     handleSubmit,
     reset,
     setError,
-    setValue,
-    clearErrors,
-    watch,
     formState: { errors, isSubmitting },
   } = useForm({
     resolver: zodResolver(changePasswordSchema),
     defaultValues: {
-      mode: 'text',
+      role,
       currentPassword: '',
       newPassword: '',
       confirm: '',
     },
   });
 
-  const mode = watch('mode');
-  const pinLength = MODES[mode]?.length;
-  const noun = pinLength ? 'PIN' : 'password';
-
-  function handleModeChange(nextMode) {
-    setValue('mode', nextMode);
-    // A half-typed value from the previous mode would fail the new rules.
-    setValue('newPassword', '');
-    setValue('confirm', '');
-    clearErrors(['newPassword', 'confirm']);
-  }
-
   const onSubmit = async (values) => {
     try {
       await changePassword(values.currentPassword, values.newPassword);
-      toast.success(`${pinLength ? 'PIN' : 'Password'} changed successfully`);
+      toast.success(
+        `${isPin(values.newPassword, role) ? 'PIN' : 'Password'} changed successfully`
+      );
       reset();
       navigate('/');
     } catch (error) {
-      const message = getErrorMessage(error, 'Unable to change password');
+      const message = getErrorMessage(error, 'Unable to change PIN or password');
       // Surface the most likely cause inline on the current-password field.
       setError('currentPassword', { type: 'server', message });
       toast.error(message);
@@ -167,8 +132,8 @@ export default function ChangePasswordPage() {
   return (
     <div className="mx-auto w-full max-w-xl">
       <PageHeader
-        title="Change password"
-        description="Update the password used to sign in to your account."
+        title="Change PIN or password"
+        description="Update the PIN or password used to sign in to your account."
       />
 
       <Card>
@@ -181,9 +146,7 @@ export default function ChangePasswordPage() {
               <div>
                 <CardTitle>Account security</CardTitle>
                 <CardDescription>
-                  {isAdmin
-                    ? 'Use a strong password, or a PIN for quick sign-in.'
-                    : "Choose a strong password you don't use elsewhere."}
+                  Use a strong password, or a 6-digit PIN for quick sign-in.
                 </CardDescription>
               </div>
             </div>
@@ -192,53 +155,29 @@ export default function ChangePasswordPage() {
           <CardContent className="space-y-4">
             <PasswordField
               id="currentPassword"
-              label="Current password"
+              label="Current PIN or password"
               autoComplete="current-password"
               registration={register('currentPassword')}
               error={errors.currentPassword}
               disabled={isSubmitting}
             />
 
-            {isAdmin ? (
-              <div className="space-y-2">
-                <Label htmlFor="password-mode">New password type</Label>
-                <Select
-                  value={mode}
-                  onValueChange={handleModeChange}
-                  disabled={isSubmitting}
-                >
-                  <SelectTrigger id="password-mode">
-                    <SelectValue placeholder="Select a type" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="text">Text password</SelectItem>
-                    <SelectItem value="pin4">4-digit PIN</SelectItem>
-                    <SelectItem value="pin6">6-digit PIN</SelectItem>
-                  </SelectContent>
-                </Select>
-                <p className="text-xs text-muted-foreground">
-                  PINs are available to administrators only.
-                </p>
-              </div>
-            ) : null}
-
             <PasswordField
               id="newPassword"
-              label={pinLength ? `New ${pinLength}-digit PIN` : 'New password'}
+              label="New PIN or password"
               autoComplete="new-password"
               registration={register('newPassword')}
               error={errors.newPassword}
               disabled={isSubmitting}
-              pinLength={pinLength}
+              hint={CREDENTIAL_HINTS[role] || CREDENTIAL_HINTS.sales_exec}
             />
             <PasswordField
               id="confirm"
-              label={`Confirm new ${noun}`}
+              label="Confirm new PIN or password"
               autoComplete="new-password"
               registration={register('confirm')}
               error={errors.confirm}
               disabled={isSubmitting}
-              pinLength={pinLength}
             />
           </CardContent>
 
@@ -263,7 +202,7 @@ export default function ChangePasswordPage() {
                   Updating…
                 </>
               ) : (
-                `Update ${noun}`
+                'Update'
               )}
             </Button>
           </CardFooter>

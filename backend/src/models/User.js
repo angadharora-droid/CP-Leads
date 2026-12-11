@@ -40,6 +40,11 @@ const userSchema = new Schema(
     },
     isActive: { type: Boolean, default: true },
     lastLoginAt: { type: Date },
+    // Wrong-try lockout: 5 wrong PINs/passwords in a row lock sign-in for a
+    // few minutes. Kept on the record (not in memory) so it holds across
+    // server instances.
+    failedAttempts: { type: Number, default: 0 },
+    lockedUntil: { type: Date, default: null },
     emailSender: { type: emailSenderSchema, default: undefined },
   },
   { timestamps: true }
@@ -53,6 +58,8 @@ userSchema.set('toJSON', {
   virtuals: true,
   transform(_doc, ret) {
     delete ret.passwordHash;
+    delete ret.failedAttempts;
+    delete ret.lockedUntil;
     if (ret.emailSender) delete ret.emailSender.passEnc;
     delete ret.__v;
     return ret;

@@ -14,6 +14,7 @@ import {
 } from 'lucide-react';
 
 import api, { getErrorMessage } from '@/lib/api';
+import { CREDENTIAL_HINTS, passwordIssueForRole } from '@/lib/passwordPolicy';
 import { useAuth } from '@/context/AuthContext';
 import { formatDateTime } from '@/lib/format';
 
@@ -59,17 +60,7 @@ const ROLE_LABELS = {
 
 /* ----------------------------- Validation ------------------------------ */
 
-// Mirrors the server rule: admins may use a 4/6-digit PIN or an 8+ char
-// password; every other role needs an 8+ char text password.
-function passwordIssueForRole(password, role) {
-  if (password.length > 128) return 'Password is too long';
-  if (role === 'admin') {
-    return /^(\d{4}|\d{6})$/.test(password) || password.length >= 8
-      ? null
-      : 'Admin passwords must be a 4-digit PIN, a 6-digit PIN, or at least 8 characters';
-  }
-  return password.length >= 8 ? null : 'Password must be at least 8 characters';
-}
+// PIN-or-password rule: see lib/passwordPolicy.js (mirrors the server).
 
 const phoneSchema = z
   .string()
@@ -85,7 +76,7 @@ const createUserSchema = z
   .object({
     name: z.string().trim().min(2, 'Name must be at least 2 characters').max(120, 'Name is too long'),
     email: z.string().trim().toLowerCase().email('A valid email is required'),
-    password: z.string().min(1, 'Password is required'),
+    password: z.string().min(1, 'PIN or password is required'),
     role: z.enum(['admin', 'sales_exec']),
     phone: phoneSchema,
   })
@@ -108,7 +99,7 @@ const editUserSchema = z.object({
 const resetPasswordSchema = z
   .object({
     role: z.enum(['admin', 'sales_exec']),
-    newPassword: z.string().min(1, 'Password is required'),
+    newPassword: z.string().min(1, 'PIN or password is required'),
   })
   .superRefine((data, ctx) => {
     const message = passwordIssueForRole(data.newPassword, data.role);
@@ -116,11 +107,6 @@ const resetPasswordSchema = z
       ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['newPassword'], message });
     }
   });
-
-const PASSWORD_HINTS = {
-  admin: 'PIN (4 or 6 digits) or password (8+ characters)',
-  sales_exec: 'At least 8 characters',
-};
 
 /* ------------------------------ Sub-forms ------------------------------ */
 
@@ -163,7 +149,7 @@ function CreateUserDialog({ open, onOpenChange, onCreated }) {
         <DialogHeader>
           <DialogTitle>Add user</DialogTitle>
           <DialogDescription>
-            Create a new account. They can sign in with the password you set here.
+            Create a new account. They can sign in with the PIN or password you set here.
           </DialogDescription>
         </DialogHeader>
 
@@ -210,14 +196,17 @@ function CreateUserDialog({ open, onOpenChange, onCreated }) {
           </div>
 
           <div className="space-y-1.5">
-            <Label htmlFor="create-password">Temporary password</Label>
+            <Label htmlFor="create-password">PIN or password</Label>
             <Input
               id="create-password"
               type="password"
               autoComplete="new-password"
-              placeholder={PASSWORD_HINTS[roleValue] || PASSWORD_HINTS.sales_exec}
+              placeholder="6-digit PIN or password"
               {...register('password')}
             />
+            <p className="text-xs text-muted-foreground">
+              {CREDENTIAL_HINTS[roleValue] || CREDENTIAL_HINTS.sales_exec}
+            </p>
             {errors.password ? (
               <p className="text-xs text-destructive">{errors.password.message}</p>
             ) : null}
@@ -423,11 +412,11 @@ function ResetPasswordDialog({ open, onOpenChange, user, onDone }) {
       await api.patch(`/users/${user._id}/password`, {
         newPassword: values.newPassword,
       });
-      toast.success(`Password reset for ${user.email}`);
+      toast.success(`PIN/password reset for ${user.email}`);
       onDone?.();
       onOpenChange(false);
     } catch (err) {
-      toast.error(getErrorMessage(err, 'Failed to reset password'));
+      toast.error(getErrorMessage(err, 'Failed to reset PIN/password'));
     }
   }
 
@@ -435,27 +424,26 @@ function ResetPasswordDialog({ open, onOpenChange, user, onDone }) {
     <Dialog open={open} onOpenChange={(next) => !isSubmitting && onOpenChange(next)}>
       <DialogContent className="max-w-md">
         <DialogHeader>
-          <DialogTitle>Reset password</DialogTitle>
+          <DialogTitle>Reset PIN or password</DialogTitle>
           <DialogDescription>
-            Set a new password for {user?.email}. They will use it on their next sign-in.
+            Set a new PIN or password for {user?.email}. They will use it on their next
+            sign-in. This also lifts a lock from too many wrong tries.
           </DialogDescription>
         </DialogHeader>
 
         <form onSubmit={handleSubmit(onSubmit)} className="space-y-4">
           <div className="space-y-1.5">
-            <Label htmlFor="reset-password">New password</Label>
+            <Label htmlFor="reset-password">New PIN or password</Label>
             <Input
               id="reset-password"
               type="password"
               autoComplete="new-password"
-              placeholder={PASSWORD_HINTS[user?.role] || PASSWORD_HINTS.sales_exec}
+              placeholder="6-digit PIN or password"
               {...register('newPassword')}
             />
-            {user?.role === 'admin' ? (
-              <p className="text-xs text-muted-foreground">
-                Admins may use a 4 or 6-digit PIN instead of a password.
-              </p>
-            ) : null}
+            <p className="text-xs text-muted-foreground">
+              {CREDENTIAL_HINTS[user?.role] || CREDENTIAL_HINTS.sales_exec}
+            </p>
             {errors.newPassword ? (
               <p className="text-xs text-destructive">{errors.newPassword.message}</p>
             ) : null}
@@ -472,7 +460,7 @@ function ResetPasswordDialog({ open, onOpenChange, user, onDone }) {
             </Button>
             <Button type="submit" disabled={isSubmitting}>
               {isSubmitting ? <Spinner size="sm" className="text-current" /> : null}
-              Reset password
+              Reset
             </Button>
           </DialogFooter>
         </form>

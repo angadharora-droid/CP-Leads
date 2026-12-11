@@ -46,7 +46,7 @@ const loginSchema = z.object({
         });
       }
     }),
-  password: z.string().min(1, 'Password is required'),
+  password: z.string().min(1, 'PIN or password is required'),
 });
 
 export default function LoginPage() {
@@ -151,13 +151,13 @@ export default function LoginPage() {
               </div>
 
               <div className="space-y-2">
-                <Label htmlFor="password">Password</Label>
+                <Label htmlFor="password">PIN or password</Label>
                 <div className="relative">
                   <Input
                     id="password"
                     type={showPassword ? 'text' : 'password'}
                     autoComplete="current-password"
-                    placeholder="••••••••"
+                    placeholder="6-digit PIN or password"
                     className="pr-10"
                     aria-invalid={!!errors.password}
                     disabled={isSubmitting}

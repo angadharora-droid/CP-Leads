@@ -32,9 +32,10 @@ export const loginSchema = z.object({
       }
     })
     .transform((value) => (value.includes('@') ? value.toLowerCase() : value)),
+  // A 6-digit PIN or a password; no length rule at sign-in.
   password: z
-    .string({ required_error: 'Password is required' })
-    .min(1, 'Password is required'),
+    .string({ required_error: 'PIN or password is required' })
+    .min(1, 'PIN or password is required'),
 });
 
 /** Central sign-on hand-off token issued by the portal's auth service. */
@@ -48,17 +49,18 @@ export const ssoSchema = z.object({
 export const changePasswordSchema = z
   .object({
     currentPassword: z
-      .string({ required_error: 'Current password is required' })
-      .min(1, 'Current password is required'),
-    // Only shape-checked here: the role-aware rule (8+ chars, or a 4/6-digit
-    // PIN for admins) is enforced in the auth service where the role is known.
+      .string({ required_error: 'Current PIN or password is required' })
+      .min(1, 'Current PIN or password is required'),
+    // Only shape-checked here: the rule (a 6-digit PIN or 8+ chars, plus a
+    // 4-digit PIN for admins) is enforced in the auth service where the role
+    // is known.
     newPassword: z
-      .string({ required_error: 'New password is required' })
-      .min(1, 'New password is required')
+      .string({ required_error: 'New PIN or password is required' })
+      .min(1, 'New PIN or password is required')
       .max(128, 'New password is too long'),
   })
   .refine((data) => data.currentPassword !== data.newPassword, {
-    message: 'New password must be different from the current password',
+    message: 'New PIN or password must be different from the current one',
     path: ['newPassword'],
   });
 

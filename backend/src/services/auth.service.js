@@ -109,9 +109,15 @@ async function startSession({ user, req, meta }) {
   return { user, accessToken, refreshToken };
 }
 
+// Wrong-try lockout: this many wrong PINs/passwords in a row lock the account
+// for LOCK_MINUTES. Stored on the user record so it works on any host.
+const MAX_FAILED_ATTEMPTS = 5;
+const LOCK_MINUTES = 5;
+
 /**
- * Authenticate a user with identifier (email, or phone for admins) + password.
- * On success: update lastLoginAt, mint access token + a fresh refresh-token family.
+ * Authenticate a user with identifier (email, or phone for admins) + PIN or
+ * password. On success: reset the wrong-try counter, update lastLoginAt, mint
+ * access token + a fresh refresh-token family.
  * Returns { user, accessToken, refreshToken } where refreshToken is the RAW value
  * the controller must place in the cph_rt cookie.
  */
@@ -132,8 +138,8 @@ export async function login({ identifier, password, req }) {
     throw new AppError('Invalid credentials', 401, 'INVALID_CREDENTIALS');
   }
 
-  const passwordOk = await user.comparePassword(password);
-  if (!passwordOk) {
+  if (user.lockedUntil && user.lockedUntil.getTime() > Date.now()) {
+    const minutes = Math.ceil((user.lockedUntil.getTime() - Date.now()) / 60000);
     await writeAudit({
       req,
       actor: user,
@@ -141,11 +147,40 @@ export async function login({ identifier, password, req }) {
       entityType: 'User',
       entityId: user._id,
       summary: `Failed login attempt for ${identifier}`,
-      meta: { identifier, method, reason: 'bad_password' },
+      meta: { identifier, method, reason: 'locked' },
+    });
+    throw new AppError(
+      `Too many attempts. Try again in ${minutes} minute(s)`,
+      423,
+      'ACCOUNT_LOCKED'
+    );
+  }
+
+  const passwordOk = await user.comparePassword(password);
+  if (!passwordOk) {
+    user.failedAttempts = (user.failedAttempts || 0) + 1;
+    const lockedNow = user.failedAttempts >= MAX_FAILED_ATTEMPTS;
+    if (lockedNow) {
+      user.failedAttempts = 0;
+      user.lockedUntil = new Date(Date.now() + LOCK_MINUTES * 60 * 1000);
+    }
+    await user.save();
+
+    await writeAudit({
+      req,
+      actor: user,
+      action: 'login_failed',
+      entityType: 'User',
+      entityId: user._id,
+      summary: `Failed login attempt for ${identifier}`,
+      meta: { identifier, method, reason: 'bad_password', locked: lockedNow },
     });
     throw new AppError('Invalid credentials', 401, 'INVALID_CREDENTIALS');
   }
 
+  // startSession saves the user, which persists the reset counter too.
+  user.failedAttempts = 0;
+  user.lockedUntil = null;
   return startSession({ user, req });
 }
 
@@ -297,14 +332,14 @@ export async function changePassword({ user, currentPassword, newPassword, req }
   const ok = await fresh.comparePassword(currentPassword);
   if (!ok) {
     throw new AppError(
-      'Current password is incorrect',
+      'Current PIN/password is incorrect',
       400,
       'INVALID_CURRENT_PASSWORD'
     );
   }
 
-  // Role-aware rule: admins may use a 4/6-digit PIN or an 8+ char password;
-  // everyone else needs an 8+ char password.
+  // Anyone may use a 6-digit PIN (not an easy one) or an 8+ char password;
+  // admins may also keep a 4-digit PIN.
   const policyMessage = passwordPolicyError(newPassword, fresh.role);
   if (policyMessage) {
     throw new AppError(policyMessage, 400, 'PASSWORD_POLICY');
